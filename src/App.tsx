@@ -199,19 +199,22 @@ function App() {
     setActivity(activityResult.data ?? [])
   }, [userId])
 
-  const filteredTasks = useMemo(() => tasks.filter((task) => {
+  const myTasks = useMemo(() => tasks.filter((task) => Boolean(memberId) && task.assignee_id === memberId), [tasks, memberId])
+  const scopedTasks = activeNav === 'My Tasks' ? myTasks : tasks
+
+  const filteredTasks = useMemo(() => scopedTasks.filter((task) => {
     const matchesSearch = `${task.title} ${task.description ?? ''} ${task.labels.map((label) => label.name).join(' ')}`.toLowerCase().includes(search.toLowerCase())
     const matchesPriority = priorityFilter === 'all' || task.priority === priorityFilter
     const matchesLabel = labelFilter === 'all' || task.labels.some((label) => label.id === labelFilter)
     return matchesSearch && matchesPriority && matchesLabel
-  }), [tasks, search, priorityFilter, labelFilter])
+  }), [scopedTasks, search, priorityFilter, labelFilter])
 
   const stats = useMemo(() => ({
-    total: tasks.length,
-    active: tasks.filter((task) => task.status === 'in_progress').length,
-    review: tasks.filter((task) => task.status === 'in_review').length,
-    done: tasks.filter((task) => task.status === 'done').length,
-  }), [tasks])
+    total: scopedTasks.length,
+    active: scopedTasks.filter((task) => task.status === 'in_progress').length,
+    review: scopedTasks.filter((task) => task.status === 'in_review').length,
+    done: scopedTasks.filter((task) => task.status === 'done').length,
+  }), [scopedTasks])
 
   const writeActivity = async (taskId: string, action: string, details: Record<string, unknown>) => {
     if (!supabase || !userId) return
@@ -265,7 +268,7 @@ function App() {
 
   const openNewTask = (status: Status = 'todo') => {
     setEditingId(null)
-    setDraft({ ...blankDraft(), status })
+    setDraft({ ...blankDraft(), status, assignee_id: activeNav === 'My Tasks' ? memberId : '' })
     setError('')
     setModal('task')
   }
@@ -380,11 +383,11 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-row"><div className="brand-mark"><Command size={20} /></div><div><div className="brand-name">TaskFlow</div><div className="brand-caption">WORKSPACE</div></div></div>
-        <button className="workspace-switch"><span className="workspace-avatar">T</span><span className="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span><ChevronDown size={16} /></button>
+        <div className="workspace-switch"><span className="workspace-avatar">T</span><span className="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span></div>
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="sidebar-nav">
           <button className={activeNav === 'Board' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveNav('Board')}><LayoutDashboard size={18} />Board<span className="nav-count">{tasks.length}</span></button>
-          <button className={activeNav === 'My Tasks' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveNav('My Tasks')}><ListTodo size={18} />My tasks</button>
+          <button className={activeNav === 'My Tasks' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveNav('My Tasks')}><ListTodo size={18} />My tasks<span className="nav-count">{myTasks.length}</span></button>
           <button className={activeNav === 'Activity' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveNav('Activity')}><Activity size={18} />Activity</button>
           <button className={activeNav === 'Team' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveNav('Team')}><Users size={18} />Team</button>
         </nav>
@@ -421,7 +424,7 @@ function App() {
                 <div className="stats-grid"><StatCard label="Total tasks" value={stats.total} icon={<ListTodo size={16} />} /><StatCard label="In progress" value={stats.active} icon={<Clock3 size={16} />} tone="blue" /><StatCard label="In review" value={stats.review} icon={<Activity size={16} />} tone="violet" /><StatCard label="Completed" value={stats.done} icon={<CheckCheck size={16} />} tone="green" /></div>
               </section>
 
-              <div className="board-toolbar"><div><h2>{activeNav === 'My Tasks' ? 'My tasks' : 'Project board'}</h2><p>Plan, prioritize, and keep every task on track.</p></div><div className="toolbar-right"><button className={showFilters ? 'secondary-button selected' : 'secondary-button'} onClick={() => setShowFilters((value) => !value)}><Filter size={15} />Filters{priorityFilter !== 'all' || labelFilter !== 'all' ? <span className="filter-dot" /> : null}</button><button className="secondary-button" onClick={() => setModal('labels')}><Tag size={15} />Labels</button></div></div>
+              <div className="board-toolbar"><div><h2>{activeNav === 'My Tasks' ? 'My tasks' : 'Project board'}</h2><p>{activeNav === 'My Tasks' ? 'Tasks assigned to you.' : 'Plan, prioritize, and keep every task on track.'}</p></div><div className="toolbar-right"><button className={showFilters ? 'secondary-button selected' : 'secondary-button'} onClick={() => setShowFilters((value) => !value)}><Filter size={15} />Filters{priorityFilter !== 'all' || labelFilter !== 'all' ? <span className="filter-dot" /> : null}</button><button className="secondary-button" onClick={() => setModal('labels')}><Tag size={15} />Labels</button></div></div>
               {showFilters && <div className="filter-panel"><label>Priority<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value as Priority | 'all')}><option value="all">All priorities</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label><label>Label<select value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}><option value="all">All labels</option>{labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}</select></label><button className="text-button" onClick={() => { setPriorityFilter('all'); setLabelFilter('all') }}>Clear filters</button></div>}
 
               <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd}>
@@ -442,7 +445,9 @@ function App() {
                 </div>
                 <DragOverlay>{activeTask ? <TaskCard task={activeTask} member={assignedMember(activeTask.assignee_id)} overlay /> : null}</DragOverlay>
               </DndContext>
-              {filteredTasks.length === 0 && <div className="no-results"><Search size={20} /><strong>No tasks found</strong><span>Try changing your search or filters.</span></div>}
+              {filteredTasks.length === 0 && (activeNav === 'My Tasks' && myTasks.length === 0
+                ? <div className="no-results"><ListTodo size={20} /><strong>Nothing assigned to you yet</strong><span>Create a task here, or assign yourself when you edit one on the board.</span><button className="primary-button" onClick={() => openNewTask()}><Plus size={17} />New task</button></div>
+                : <div className="no-results"><Search size={20} /><strong>No tasks found</strong><span>Try changing your search or filters.</span></div>)}
             </>
           )}
         </div>
